@@ -115,14 +115,15 @@ async function pdfChunks(file){
 
 let rows = [], stock = [], inv = null;
 const norm = s => String(s || '').toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-zäöüß0-9]+/g, ' ').trim();
-// Zuordnung: 1) Farbnummer (z. B. „11100“) steht in der Farbe oder Bezeichnung, Material passt bevorzugt
-//            2) sonst gleicher Farbname + gleiches Material
+// Zuordnung nur über die Farbe (mit Spule / Nachfüllung egal):
+//  1) Farbnummer (z. B. „11100“) steht in der Farbe oder Bezeichnung
+//  2) sonst gleicher Farbname (bei mehreren gleichnamigen Zeilen die mit passendem Material)
 function match(e){
   const re = new RegExp('(^|\\D)' + e.num + '(\\D|$)');
-  const byNum = stock.filter(i => re.test(i.color) || re.test(i.name));
-  const sameMat = byNum.filter(i => norm(i.name) === norm(e.material));
-  if (sameMat.length || byNum.length) return (sameMat[0] || byNum[0]);
-  return stock.find(i => norm(i.color) === norm(e.color) && norm(i.name) === norm(e.material)) || null;
+  const byNum = stock.find(i => re.test(i.color) || re.test(i.name));
+  if (byNum) return byNum;
+  const byColor = stock.filter(i => norm(i.color) === norm(e.color));
+  return byColor.length > 1 ? (byColor.find(i => norm(i.name) === norm(e.material)) || byColor[0]) : (byColor[0] || null);
 }
 
 async function load(file){
@@ -159,7 +160,7 @@ function render(){
       <td><input type="checkbox" data-k="${k}" class="on" ${r.on ? 'checked' : ''} ${r.code ? '' : 'disabled'}></td>
       <td><b>${esc(r.color)}</b> (${esc(r.num)}) · ${esc(r.material)}
         ${r.gift ? '<span class="tag gift">Geschenk</span>' : ''}${r.already ? '<span class="tag done">schon gebucht</span>' : ''}${r.code ? '' : '<span class="tag new">nicht im Bestand</span>'}
-        <div class="hint">${esc(r.kind)}</div></td>
+</td>
       <td class="n"><input type="number" min="1" max="999" value="${r.qty}" data-k="${k}" class="qty"></td>
       <td><select data-k="${k}" class="map">${opts(r.code)}</select></td>
       <td class="res" id="res${k}"></td></tr>`).join('');
