@@ -7,7 +7,7 @@ const { env } = require('./fake-gas');
 test('setup legt Blätter und Kopfzeilen an und entfernt das leere Standardblatt', () => {
   const { sheets } = env();
   assert.deepEqual(sheets.Bestand.rows[0], ['Nr.', 'Barcode', 'Bezeichnung', 'Farbe', 'Verpackt', 'In Verwendung', 'Zuletzt geändert', 'Mindestbestand']);
-  assert.deepEqual(sheets.Log.rows[0], ['Zeit', 'Barcode', 'Bezeichnung', 'Farbe', 'Änderung', 'Art']);
+  assert.deepEqual(sheets.Log.rows[0], ['Zeit', 'Barcode', 'Bezeichnung', 'Farbe', 'Änderung', 'Art', 'Beleg']);
   assert.equal(sheets.Tabellenblatt1, undefined);
   assert.equal(sheets.Bestand.rules.length, 2);
 });
@@ -163,6 +163,20 @@ test('Sheet im Layout 1.4 (Nr. | … | Bestand | Zuletzt geändert | Mindestbest
   assert.equal(l.rows[0][5], 'Art');
   const st = call({ action: 'stats' }).entries;
   assert.deepEqual(st.map(e => [e.d, e.kind]), [[-1, ''], [0, 'Geöffnet']]); // alter Eintrag ohne Art bleibt lesbar
+});
+
+test('Beleg (Bestellnummer) wird geloggt, refCodes liefert bereits gebuchte Barcodes', () => {
+  const { call, sheets } = env();
+  call({ action: 'add', code: 'a', name: 'PLA', color: 'Rot', ref: 'EN1' });
+  call({ action: 'add', code: 'b', name: 'PLA', color: 'Blau' });
+  call({ action: 'add', code: 'b', qty: 3, ref: 'EN1' });
+  call({ action: 'add', code: 'a', qty: 2, ref: 'EN2' });
+  call({ action: 'open', code: 'a', ref: 'EN3' }); // Beleg nur bei Kauf
+  assert.deepEqual(call({ action: 'refCodes', ref: 'EN1' }).codes, ['a', 'b']);
+  assert.deepEqual(call({ action: 'refCodes', ref: 'EN2' }).codes, ['a']);
+  assert.deepEqual(call({ action: 'refCodes', ref: 'EN3' }).codes, []);
+  assert.deepEqual(call({ action: 'refCodes', ref: '' }).codes, []);
+  assert.equal(sheets.Log.rows[0][6], 'Beleg');
 });
 
 test('doGet liefert Lebenszeichen ohne Daten', () => {

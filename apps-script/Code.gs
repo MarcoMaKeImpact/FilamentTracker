@@ -2,7 +2,8 @@
  * Filament-Tracker – Google Apps Script Web-App-API
  *
  * Aktionen: ping | materials | list | lookup | stats
- *           add    (code, qty; bei neuem Code name/color/min)  → Verpackt +qty          (Log-Art „Kauf“)
+ *           refCodes (ref) → Barcodes, die schon mit diesem Beleg (z. B. Bestellnummer) gebucht wurden
+ *           add    (code, qty, optional ref; bei neuem Code name/color/min) → Verpackt +qty (Log-Art „Kauf“)
  *           open   (code)  → Verpackt −1, In Verwendung +1  „Spule öffnen“         (Log-Art „Geöffnet“)
  *           empty  (code)  → In Verwendung −1               „Spule leer“           (Log-Art „Leer“ = verbraucht)
  *           adjust (code, field: 'packed'|'used', delta: +1|−1)  reine Korrektur  (Log-Art „Korrektur“)
@@ -13,7 +14,7 @@
  *          Mindestbestand gilt für Verpackt + In Verwendung.
  *          Ältere Sheets werden beim ersten Aufruf automatisch auf dieses Layout umgestellt.
  * Materialien: Material   (eine Zeile pro Eintrag – hier erweitern, die App übernimmt die Liste)
- * Log:     Zeit | Barcode | Bezeichnung | Farbe | Änderung | Art
+ * Log:     Zeit | Barcode | Bezeichnung | Farbe | Änderung | Art | Beleg
  *          Änderung = Veränderung der Gesamtzahl (Verpackt + In Verwendung); Art = Kauf | Geöffnet | Leer | Korrektur
  *
  * Skripteigenschaften (Projekteinstellungen → Skripteigenschaften):
@@ -30,8 +31,8 @@ const MAT = 'Materialien'; // Auswahlliste für die App: Spalte A, ab Zeile 2
 const DEFAULT_MATERIALS = ['PLA Basic', 'PLA Matte'];
 const HEAD = ['Nr.', 'Barcode', 'Bezeichnung', 'Farbe', 'Verpackt', 'In Verwendung', 'Zuletzt geändert', 'Mindestbestand'];
 const C = { nr: 0, code: 1, name: 2, color: 3, stock: 4, used: 5, ts: 6, min: 7 }; // Spaltenindex (0-basiert)
-const LOG_HEAD = ['Zeit', 'Barcode', 'Bezeichnung', 'Farbe', 'Änderung', 'Art'];
-const VERSION = '1.5.0';
+const LOG_HEAD = ['Zeit', 'Barcode', 'Bezeichnung', 'Farbe', 'Änderung', 'Art', 'Beleg'];
+const VERSION = '1.6.0';
 
 function book() {
   const active = SpreadsheetApp.getActive();
@@ -169,6 +170,12 @@ function doPost(e) {
     if (p.action === 'ping') return out({ ok: true, version: VERSION });
     if (p.action === 'stats') return out({ ok: true, entries: entries(ss) });
     if (p.action === 'materials') return out({ ok: true, materials: materials(ss) });
+    if (p.action === 'refCodes') {
+      const ref = String(p.ref || '').trim();
+      const codes = !ref ? [] : ss.getSheetByName(LOG).getDataRange().getValues().slice(1)
+        .filter(r => String(r[6] || '').trim() === ref).map(r => String(r[1]).trim());
+      return out({ ok: true, codes: codes.filter((c, i) => codes.indexOf(c) === i) });
+    }
 
     const sh = ss.getSheetByName(SHEET);
     if (!sh) return out({ ok: false, error: 'setup_missing' });
@@ -195,7 +202,7 @@ function doPost(e) {
       const min = p.min === '' || p.min == null || isNaN(Number(p.min)) ? '' : Math.max(0, Math.floor(Number(p.min)));
       const nr = data.slice(1).reduce((mx, r) => Math.max(mx, Number(r[C.nr]) || 0), 0) + 1; // nächste fortlaufende Nummer
       sh.appendRow([nr, code, name, color, qty, 0, new Date(), min]);
-      log(ss, code, name, color, qty, 'Kauf');
+      log(ss, code, name, color, qty, 'Kauf', p.ref);
       return out({ ok: true, created: true, qty, item: { nr, code, name, color, stock: qty, used: 0, min: min === '' ? null : min } });
     }
 
@@ -217,7 +224,7 @@ function doPost(e) {
       kind = 'Korrektur';
     }
     sh.getRange(row + 1, C.stock + 1, 1, 3).setValues([[it.stock, it.used, new Date()]]);
-    log(ss, code, it.name, it.color, change, kind);
+    log(ss, code, it.name, it.color, change, kind, action === 'add' ? p.ref : '');
     return out({ ok: true, qty: Math.abs(change) || 1, kind, item: it });
   } catch (err) {
     return out({ ok: false, error: String(err) });
@@ -247,10 +254,10 @@ function entries(ss) {
       kind: String(r[5] || ''), nr: nrs[String(r[1]).trim()] ?? null }));
 }
 
-function log(ss, code, name, color, delta, kind) {
+function log(ss, code, name, color, delta, kind, ref) {
   const l = ss.getSheetByName(LOG);
-  if (String(l.getRange(1, 6).getValue()) !== 'Art') l.getRange(1, 6).setValue('Art');
-  l.appendRow([new Date(), code, name, color, delta, kind]);
+  if (String(l.getRange(1, 7).getValue()) !== 'Beleg') l.getRange(1, 6, 1, 2).setValues([['Art', 'Beleg']]);
+  l.appendRow([new Date(), code, name, color, delta, kind, String(ref || '').trim()]);
 }
 
 function out(obj) {

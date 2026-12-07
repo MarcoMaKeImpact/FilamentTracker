@@ -70,6 +70,10 @@ Die App sendet mit `Content-Type: text/plain`, damit der Browser keinen CORS-Pre
 - **Einstellungen:** Web-App-URL und Token (nur lokal auf dem Gerät gespeichert), Knopf „Verbindung testen“.
 - **Einrichtung per Link:** `https://marcomakeimpact.github.io/FilamentTracker/#url=<WEB_APP_URL>&token=<TOKEN>` trägt beides automatisch ein. Die Werte bleiben in der Adresse, damit „Zum Home-Bildschirm“ sie ins Icon übernimmt. So gehen sie auch dann nicht verloren, wenn iOS den Speicher der App leert. Der Teil nach `#` wird nie an einen Server gesendet. Deshalb ist bewusst kein `<link rel="manifest">` eingebunden, sonst würde iOS die `start_url` ohne Einstellungen verwenden.
 
+## Rechnungsimport (`docs/import.html`)
+
+Unter `…/FilamentTracker/import.html` (Link auch in der App unter ⚙︎): Bambu-Lab-Rechnung als PDF hineinziehen. Die Seite liest die PDF im Browser mit pdf.js und festen Regeln (`docs/invoice-parser.js`, keine KI): Jede Position mit „Variant: <Farbe> (<Nummer>)“ ist eine Spule, die Menge steht in der Spalte „Qty“. Zuordnung zur Zeile im Sheet über die Farbnummer in „Farbe“/„Bezeichnung“ (z. B. „Schwarz (10101)“), sonst über Material + Farbname; in der Vorschau änderbar. „Buchen“ schreibt jede Rechnungsposition als eigene Log-Zeile (Art „Kauf“, Beleg = Bestellnummer). Wird dieselbe Bestellung nochmal importiert, sind bereits gebuchte Positionen abgewählt.
+
 ## Entwicklung
 
 ```bash

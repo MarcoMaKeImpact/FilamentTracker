@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#111111">
+<link rel="icon" href="icon-192.png">
+<title>Rechnungsimport</title>
+<script src="vendor/pdfjs/pdf.min.js"></script>
+<script src="invoice-parser.js"></script>
+<style>
+ :root{color-scheme:dark}
+ body{font-family:-apple-system,system-ui,sans-serif;margin:0 auto;max-width:860px;padding:16px;background:#111;color:#eee}
+ h1{font-size:22px;margin:4px 0 4px}
+ .hint{color:#999;font-size:13px}
+ .box{margin:12px 0;padding:12px;border-radius:12px;background:#222}
+ .box.ok{background:#1e4620}.box.err{background:#5a1d1d}.box.warn{background:#5a4510}
+ #drop{border:2px dashed #444;border-radius:14px;padding:28px 16px;text-align:center;cursor:pointer;background:#181818}
+ #drop.over{border-color:#2e7d32;background:#1b2a1c}
+ #drop b{font-size:18px}
+ input,select,button{font-size:15px;border-radius:8px;border:1px solid #444;background:#1b1b1b;color:#eee;padding:8px;box-sizing:border-box}
+ button{background:#333;border:0;cursor:pointer}
+ button.primary{background:#2e7d32;padding:12px 18px;font-size:16px}
+ button:disabled{opacity:.4;cursor:default}
+ table{width:100%;border-collapse:collapse;font-size:14px;margin-top:8px}
+ th,td{padding:8px 6px;border-bottom:1px solid #2a2a2a;text-align:left;vertical-align:middle}
+ th{color:#999;font-size:12px;font-weight:600}
+ td.n{text-align:right}
+ td input[type=number]{width:70px;text-align:right}
+ td select{width:100%;min-width:180px}
+ tr.off td{opacity:.45}
+ .tag{display:inline-block;font-size:11px;padding:2px 6px;border-radius:6px;background:#333;color:#bbb;margin-left:4px}
+ .tag.gift{background:#4a3a12;color:#ffd180}.tag.done{background:#16314a;color:#90caf9}.tag.new{background:#4a1f1f;color:#ff8a80}
+ .res{font-size:13px;white-space:nowrap}
+ details{margin-top:8px}summary{cursor:pointer;color:#aaa}
+ .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+ .row input{flex:1;min-width:220px}
+ a{color:#90caf9}
+</style>
+</head>
+<body>
+<h1>Rechnungsimport</h1>
+<div class="hint">Bambu-Lab-Rechnung (PDF) hineinziehen → Vorschau prüfen → buchen. Die PDF wird nur hier im Browser gelesen und nirgends hochgeladen.</div>
+
+<details id="setBox">
+  <summary>Verbindung (Web-App-URL &amp; Token)</summary>
+  <div class="row" style="margin-top:8px">
+    <input id="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" spellcheck="false">
+    <input id="token" placeholder="Token" type="password" autocomplete="off" spellcheck="false">
+    <button id="bSave">Speichern</button>
+  </div>
+  <div class="hint">Tipp: Den kompletten Einrichtungslink der App (…#url=…&amp;token=…) kannst du auch ins URL-Feld einfügen.</div>
+</details>
+
+<div id="drop" class="box"><b>📄 Rechnung hier ablegen</b><br><span class="hint">oder klicken, um eine PDF auszuwählen</span><input type="file" id="file" accept="application/pdf,.pdf" hidden></div>
+<div id="status" class="box" style="display:none"></div>
+
+<div id="result" style="display:none">
+  <div id="meta" class="hint"></div>
+  <table id="tbl"></table>
+  <div class="row" style="margin-top:12px">
+    <button id="bBook" class="primary">Buchen</button>
+    <span id="bookInfo" class="hint"></span>
+  </div>
+  <details id="skippedBox"><summary>Ignorierte Positionen</summary><div id="skipped" class="hint"></div></details>
+</div>
+
+<p class="hint" style="margin-top:24px"><a href="./">← zur App</a></p>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const st = { get: k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdfjs/pdf.worker.min.js';
+
+// --- Verbindung: aus App-Speicher, aus #url=…&token=… oder von Hand
+(() => {
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get('url')) st.set('url', h.get('url').trim());
+  if (h.get('token')) st.set('token', h.get('token').trim());
+  $('url').value = st.get('url'); $('token').value = st.get('token');
+  if (!st.get('url') || !st.get('token')) $('setBox').open = true;
+})();
+$('bSave').onclick = () => {
+  let u = $('url').value.trim(), t = $('token').value.trim();
+  const i = u.indexOf('#');
+  if (i >= 0) { const h = new URLSearchParams(u.slice(i + 1)); if (h.get('url')) { u = h.get('url').trim(); t = (h.get('token') || t).trim(); } }
+  $('url').value = u; $('token').value = t; st.set('url', u); st.set('token', t);
+  msg('Gespeichert', 'ok');
+};
+async function api(body){
+  if (!st.get('url') || !st.get('token')) throw new Error('Bitte oben unter „Verbindung“ Web-App-URL und Token eintragen');
+  const r = await fetch(st.get('url'), { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ ...body, token: st.get('token') }) });
+  const txt = await r.text();
+  try { return JSON.parse(txt); } catch { throw new Error('Antwort ist kein JSON – stimmt die Web-App-URL?'); }
+}
+function msg(t, cls = ''){ const s = $('status'); s.style.display = t ? 'block' : 'none'; s.className = 'box ' + cls; s.textContent = t; }
+
+// --- PDF lesen
+$('drop').onclick = () => $('file').click();
+$('file').onchange = () => $('file').files[0] && load($('file').files[0]);
+['dragenter', 'dragover'].forEach(e => $('drop').addEventListener(e, ev => { ev.preventDefault(); $('drop').classList.add('over'); }));
+['dragleave', 'drop'].forEach(e => $('drop').addEventListener(e, ev => { ev.preventDefault(); $('drop').classList.remove('over'); }));
+$('drop').addEventListener('drop', ev => { const f = ev.dataTransfer.files[0]; if (f) load(f); });
+
+async function pdfChunks(file){
+  const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  const pages = [];
+  for (let p = 1; p <= doc.numPages; p++) {
+    const tc = await (await doc.getPage(p)).getTextContent();
+    pages.push(tc.items.map(i => ({ str: i.str, x: Math.round(i.transform[4]), y: Math.round(i.transform[5]) })));
+  }
+  return pages;
+}
+
+let rows = [], stock = [], inv = null;
+const norm = s => String(s || '').toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-zäöüß0-9]+/g, ' ').trim();
+// Zuordnung: 1) Farbnummer (z. B. „11100“) steht in der Farbe oder Bezeichnung, Material passt bevorzugt
+//            2) sonst gleicher Farbname + gleiches Material
+function match(e){
+  const re = new RegExp('(^|\\D)' + e.num + '(\\D|$)');
+  const byNum = stock.filter(i => re.test(i.color) || re.test(i.name));
+  const sameMat = byNum.filter(i => norm(i.name) === norm(e.material));
+  if (sameMat.length || byNum.length) return (sameMat[0] || byNum[0]);
+  return stock.find(i => norm(i.color) === norm(e.color) && norm(i.name) === norm(e.material)) || null;
+}
+
+async function load(file){
+  $('result').style.display = 'none';
+  msg('Lese ' + file.name + ' …');
+  try {
+    inv = InvoiceParser.parse(await pdfChunks(file));
+    const sum = inv.items; // jede Rechnungsposition einzeln → eigene Zeile im Log
+    if (!sum.length) { msg('Keine Filament-Positionen gefunden. Ist das eine Bambu-Lab-Rechnung?', 'err'); return; }
+    msg('Lade Bestand aus dem Google Sheet …');
+    const [lst, done] = await Promise.all([api({ action: 'list' }), inv.order ? api({ action: 'refCodes', ref: inv.order }) : { ok: true, codes: [] }]);
+    if (!lst.ok) { msg('Fehler: ' + lst.error, 'err'); return; }
+    stock = lst.items.sort((a, b) => (a.nr ?? 1e9) - (b.nr ?? 1e9));
+    const booked = done.ok ? done.codes : [];
+    if (!done.ok) msg('Hinweis: Apps Script ist älter – doppelte Importe können nicht erkannt werden. Bitte Code.gs aktualisieren.', 'warn');
+    else msg('');
+    rows = sum.map(e => {
+      const m = match(e);
+      const already = !!(m && booked.includes(m.code));
+      return { ...e, code: m ? m.code : '', on: !!m && !already, already };
+    });
+    render();
+    if (booked.length) msg('Achtung: Diese Bestellung (' + inv.order + ') wurde schon teilweise oder ganz gebucht. Bereits gebuchte Positionen sind abgewählt.', 'warn');
+  } catch (err) { msg('Fehler: ' + err.message, 'err'); }
+}
+
+function render(){
+  $('result').style.display = 'block';
+  $('meta').textContent = 'Bestellung ' + (inv.order || '?') + ' · Rechnung ' + (inv.invoice || '?') + ' · ' + (inv.date || '');
+  const opts = sel => '<option value="">— nicht zugeordnet —</option>' +
+    stock.map(i => `<option value="${esc(i.code)}" ${i.code === sel ? 'selected' : ''}>${i.nr != null ? i.nr + ' · ' : ''}${esc(i.color)} · ${esc(i.name)} (📦 ${i.stock})</option>`).join('');
+  $('tbl').innerHTML = '<tr><th></th><th>Rechnung</th><th class="n">Menge</th><th>Buchen auf (Zeile im Sheet)</th><th></th></tr>' +
+    rows.map((r, k) => `<tr class="${r.on ? '' : 'off'}">
+      <td><input type="checkbox" data-k="${k}" class="on" ${r.on ? 'checked' : ''} ${r.code ? '' : 'disabled'}></td>
+      <td><b>${esc(r.color)}</b> (${esc(r.num)}) · ${esc(r.material)}
+        ${r.gift ? '<span class="tag gift">Geschenk</span>' : ''}${r.already ? '<span class="tag done">schon gebucht</span>' : ''}${r.code ? '' : '<span class="tag new">nicht im Bestand</span>'}
+        <div class="hint">${esc(r.kind)}</div></td>
+      <td class="n"><input type="number" min="1" max="999" value="${r.qty}" data-k="${k}" class="qty"></td>
+      <td><select data-k="${k}" class="map">${opts(r.code)}</select></td>
+      <td class="res" id="res${k}"></td></tr>`).join('');
+  const n = rows.filter(r => r.on && r.code).length, q = rows.filter(r => r.on && r.code).reduce((s, r) => s + r.qty, 0);
+  $('bBook').disabled = !n;
+  $('bBook').textContent = n ? `${n} Position${n > 1 ? 'en' : ''} buchen (${q} Spulen)` : 'Nichts zu buchen';
+  const miss = rows.filter(r => !r.code).length;
+  $('bookInfo').textContent = miss ? miss + '× nicht im Bestand: rechts eine Zeile zuordnen, oder den Karton erst in der App scannen (+ Hinzufügen legt ihn an) und hier nicht buchen.' : '';
+  $('skipped').innerHTML = inv.skipped.map(s => esc(s.qty + '× ' + s.variant)).join('<br>') || 'keine';
+}
+$('tbl').addEventListener('change', e => {
+  const k = +e.target.dataset.k, r = rows[k]; if (!r) return;
+  if (e.target.classList.contains('on')) r.on = e.target.checked;
+  if (e.target.classList.contains('qty')) r.qty = Math.min(999, Math.max(1, parseInt(e.target.value) || 1));
+  if (e.target.classList.contains('map')) { r.code = e.target.value; r.on = !!r.code; }
+  render();
+});
+
+$('bBook').onclick = async () => {
+  const todo = rows.map((r, k) => ({ r, k })).filter(x => x.r.on && x.r.code);
+  if (!todo.length) return;
+  if (rows.some(r => r.already && r.on) && !confirm('Einige Positionen wurden mit dieser Bestellung schon gebucht. Trotzdem nochmal buchen?')) return;
+  $('bBook').disabled = true;
+  let ok = 0, fail = 0;
+  for (const { r, k } of todo) {
+    $('res' + k).textContent = '…';
+    try {
+      const res = await api({ action: 'add', code: r.code, qty: r.qty, ref: inv.order });
+      if (res.ok) { ok++; r.on = false; r.already = true; $('res' + k).textContent = '✓ 📦 ' + res.item.stock; }
+      else { fail++; $('res' + k).textContent = '✗ ' + res.error; }
+    } catch (err) { fail++; $('res' + k).textContent = '✗ ' + err.message; }
+  }
+  const results = rows.map((_, k) => $('res' + k).textContent);
+  render(); results.forEach((t, k) => { $('res' + k).textContent = t; });
+  msg(fail ? `${ok} gebucht, ${fail} fehlgeschlagen` : `Fertig: ${ok} Position${ok > 1 ? 'en' : ''} gebucht – im Log mit Beleg ${inv.order}`, fail ? 'err' : 'ok');
+};
+</script>
+</body>
+</html>

@@ -119,6 +119,7 @@
   <p class="hint">Wenn der Barcode aus der Nähe unscharf bleibt, hier eine andere Rückkamera probieren, z. B. „Dreifach-“, „Dual-Weitwinkel-“ oder „Ultraweitwinkel-Kamera“.</p>
   <p class="hint">Nach dem Speichern stehen URL und Token in der Adresse der Seite. Füge die App <b>danach</b> in Safari über Teilen → „Zum Home-Bildschirm“ hinzu, dann sind die Einstellungen im Icon enthalten und gehen nicht mehr verloren.</p>
   <p class="hint">Tipp: Statt beide Felder einzeln auszufüllen, kannst du auch den kompletten Einrichtungslink <code>…/#url=WEB_APP_URL&amp;token=TOKEN</code> ins URL-Feld einfügen.</p>
+  <p class="hint">📄 <a href="import.html" style="color:#90caf9">Bambu-Rechnung importieren</a> – PDF hineinziehen, Mengen werden automatisch gebucht (am besten am PC).</p>
   <p class="hint" id="ver"></p>
 </section>
 
@@ -165,7 +166,7 @@
 </nav>
 
 <script>
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 let mode = 'add', busy = false, last = '', lastT = 0, entries = [], items = [];
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
